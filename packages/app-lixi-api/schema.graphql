@@ -1177,6 +1177,12 @@ type OfferBasicEdge {
   node: Offer!
 }
 
+"""Offer category: XEC trading or Goods & Services marketplace."""
+enum OfferCategory {
+  GOODS_SERVICES
+  XEC_TRADING
+}
+
 input OfferFilterInput {
   adminCode: String
   amount: Int
