@@ -23,6 +23,7 @@ import {
   EscrowOrderAction,
   BankInfo,
   PAYMENT_METHOD,
+  OfferCategory,
   getTickerText
 } from '@bcpros/lixi-models';
 import { HttpException, HttpStatus, Logger, UseFilters, UseGuards } from '@nestjs/common';
@@ -85,13 +86,20 @@ export class EscrowOrderResolver {
   @UseGuards(GqlJwtAuthGuard)
   async getModeratorAccount() {
     try {
-      return this.prisma.account.findFirst({
+      const moderator = await this.prisma.account.findFirst({
         where: {
           role: Role.MODERATOR
         }
       });
+
+      if (!moderator) {
+        throw new Error('Moderator not found');
+      }
+
+      return moderator;
     } catch (e) {
       this.logger.error(e);
+      throw e;
     }
   }
 
@@ -129,13 +137,14 @@ export class EscrowOrderResolver {
       });
 
       if (accounts.length === 0) {
-        throw new Error('No arbitrator found');
+        throw new Error('No arbitrator found for this offer');
       }
 
       const randomIndex = Math.floor(Math.random() * accounts.length);
       return accounts[randomIndex];
     } catch (e: any) {
-      throw new Error(e);
+      this.logger.error(e);
+      throw new Error(e?.message ?? 'Failed to get arbitrator account');
     }
   }
 
@@ -1025,63 +1034,45 @@ export class EscrowOrderResolver {
             escrowOrderAction: EscrowOrderAction.RETURN_BUYER_FEE
           });
           break;
-
         case EscrowOrderAction.BUYER_CONFIRM_RECEIPT:
-          /**
-           * BUYER_CONFIRM_RECEIPT Action
-           *
-           * Purpose: For external payment orders where seller escrows collateral,
-           * buyer confirms receipt of goods/services, releasing seller's collateral back.
-           *
-           * Valid for:
-           *  1. Legacy G&S (paymentMethodId = 5): Old format before offerCategory field
-           *  2. G&S + Bank Transfer (paymentMethodId = 2): External bank payment
-           *  3. G&S + Payment App (paymentMethodId = 3): External payment app
-           *  4. G&S + Crypto non-XEC (paymentMethodId = 4, coinPayment != 'XEC'): Other cryptocurrencies
-           *
-           * NOT valid for:
-           *  - G&S + Crypto XEC (paymentMethodId = 4, coinPayment = 'XEC'): Uses direct payment
-           *    This is direct XEC deposit by buyer, uses standard release flow
-           *  - Standard XEC trading (not G&S category): Uses standard release flow
-           *
-           * Mechanism:
-           *  - Seller initially deposits XEC as collateral
-           *  - Buyer confirms receipt (this action)
-           *  - Seller's collateral is released back using "return" spend path
-           */
+          // External goods & services: the seller locked XEC as collateral.
+          // The buyer confirms receipt and that collateral is returned to the seller.
+          // Orders that already have a buyer deposit keep the normal release/return flow.
           if (result.status !== EscrowOrderStatus.ESCROW) {
             throw new Error('Escrow order is not in escrow status');
           }
 
-          // Only the buyer can confirm receipt
           if (account.id !== result.buyerAccountId) {
             throw new Error('Only the buyer can confirm receipt of goods/services');
           }
 
-          const offer = await this.prisma.offer.findUnique({
-            where: { postId: result.offerId }
+          const goodsOffer = await this.prisma.offer.findUnique({
+            where: { postId: result.offerId },
+            select: { offerCategory: true, coinPayment: true }
           });
-
-          // Legacy G&S offers (paymentMethodId = 5) can use BUYER_CONFIRM_RECEIPT
-          const isLegacyGoodsServices = result.paymentMethodId === PAYMENT_METHOD.GOODS_SERVICES;
-
-          // Check if this is a G&S category offer
-          const hasGoodsServicesCategory = offer?.offerCategory === 'GOODS_SERVICES';
-
-          if (!isLegacyGoodsServices && !hasGoodsServicesCategory) {
-            throw new Error('BUYER_CONFIRM_RECEIPT can only be used for Goods & Services marketplace orders');
+          const isGoodsServicesOrder =
+            goodsOffer?.offerCategory === OfferCategory.GOODS_SERVICES ||
+            result.paymentMethodId === PAYMENT_METHOD.GOODS_SERVICES;
+          if (!isGoodsServicesOrder) {
+            throw new Error('BUYER_CONFIRM_RECEIPT can only be used for Goods & Services orders');
           }
 
-          // G&S category with Crypto (XEC) = direct payment, NOT external payment
-          // Direct XEC payment should use standard release flow, not BUYER_CONFIRM_RECEIPT
-          const coinPayment = (offer?.coinPayment || '').toUpperCase();
-          if (hasGoodsServicesCategory && result.paymentMethodId === PAYMENT_METHOD.CRYPTO && coinPayment === 'XEC') {
+          const paysInXec =
+            result.paymentMethodId === PAYMENT_METHOD.CRYPTO &&
+            (goodsOffer?.coinPayment ?? '').trim().toUpperCase() === COIN.XEC;
+          if (paysInXec) {
             throw new Error(
-              'BUYER_CONFIRM_RECEIPT cannot be used for direct XEC payment orders. Use standard release flow instead.'
+              'BUYER_CONFIRM_RECEIPT cannot be used when the buyer pays in XEC. Use the standard release flow instead.'
             );
           }
 
-          if (result.returnSignatory) {
+          if (result.buyerDepositTx) {
+            throw new Error(
+              'BUYER_CONFIRM_RECEIPT cannot be used for orders the buyer already funded. Use the standard release flow instead.'
+            );
+          }
+
+          if (result.returnSignatory || result.returnFeeSignatory) {
             throw new Error('Return signatory already set');
           }
 
@@ -1090,11 +1081,6 @@ export class EscrowOrderResolver {
               id: orderId
             },
             data: {
-              // For external payment orders, the seller escrows XEC as collateral.
-              // When the buyer confirms receipt (BUYER_CONFIRM_RECEIPT), this collateral is
-              // released back to the seller using the \"return\" spend path, so we store
-              // the seller's return signatory here (similar mechanism as cancel/RETURN,
-              // but used for successful completion instead of refunding the buyer).
               returnSignatory: Buffer.from(signatory, 'hex'),
               returnFeeSignatory: Buffer.from(signatory, 'hex'),
               updatedAt: new Date(),
@@ -1115,12 +1101,11 @@ export class EscrowOrderResolver {
             escrowOrderAction: EscrowOrderAction.BUYER_CONFIRM_RECEIPT
           });
 
-          // Send notification to seller that buyer confirmed receipt
-          if (result.sellerAccount && result.sellerAccount.telegramId) {
+          if (result.sellerAccount?.telegramId) {
             await this.bot.telegram
               .sendMessage(
                 result.sellerAccount.telegramId,
-                '✅ *Order Completed!*\\n\\nThe buyer has confirmed receipt of your goods/services. Your collateral is now ready to be claimed.',
+                '✅ *Order completed*\n\nThe buyer confirmed receipt of the goods or services. Your collateral can now be claimed.',
                 {
                   parse_mode: 'Markdown',
                   protect_content: true,
@@ -1138,14 +1123,9 @@ export class EscrowOrderResolver {
               .catch(e => {
                 this.logger.error(e);
               });
-          } else {
-            this.logger.warn(
-              `Cannot send Telegram notification for buyer confirmation: missing seller telegramId (orderId=${orderId}).`
-            );
           }
 
           break;
-
         default:
           throw new Error('Invalid action');
       }

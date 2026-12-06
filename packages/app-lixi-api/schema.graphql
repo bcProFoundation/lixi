@@ -1193,6 +1193,7 @@ input OfferFilterInput {
   countryName: String
   fiatCurrency: String
   isBuyOffer: Boolean
+  offerCategory: OfferCategory
   offerOrder: OfferOrder
   paymentApp: String
   paymentMethodIds: [Int!]
@@ -1224,6 +1225,12 @@ type OfferPaymentMethod {
 
   """Identifies the date and time when the object was last updated."""
   updatedAt: DateTime!
+}
+
+"""Whether an offer trades XEC or is a goods and services listing. A goods offer can be paid in XEC or another method."""
+enum OfferCategory {
+  GOODS_SERVICES
+  XEC_TRADING
 }
 
 """The status of offer."""

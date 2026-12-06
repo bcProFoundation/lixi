@@ -60,7 +60,7 @@ export class OfferCacheService {
         coin: dbValue?.coin as COIN,
         type: dbValue?.type as OfferType,
         status: dbValue?.status as OfferStatus,
-        offerCategory: dbValue?.offerCategory as OfferCategory | null
+        offerCategory: (dbValue?.offerCategory as OfferCategory | null) ?? null
       });
 
       await this.redis.hset(this.keyPrefix, id, Buffer.from(encode(offer)));
@@ -105,7 +105,7 @@ export class OfferCacheService {
           coin: dbValue?.coin as COIN,
           type: dbValue?.type as OfferType,
           status: dbValue?.status as OfferStatus,
-          offerCategory: dbValue?.offerCategory as OfferCategory | null
+          offerCategory: (dbValue?.offerCategory as OfferCategory | null) ?? null
         });
         itemsMap.set(dbValue.postId, item);
         return [dbValue.postId, Buffer.from(encode(item))];

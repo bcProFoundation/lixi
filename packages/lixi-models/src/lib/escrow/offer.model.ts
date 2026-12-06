@@ -3,7 +3,6 @@ import { IsOptional } from 'class-validator';
 import { GraphQLDateTime } from 'graphql-scalars';
 
 import { COIN } from '../../constants/coins/coin';
-import { OfferCategory } from '../../constants/escrow/escrow';
 import { Country } from '../geo-location/country.model';
 import { Location } from '../geo-location/location.model';
 import { State } from '../geo-location/state.model';
@@ -11,12 +10,6 @@ import { Nullable } from '../nullable';
 
 import { EscrowOrder } from './escrow-order.model';
 import { OfferPaymentMethod } from './offer-payment-method.model';
-
-// Register the OfferCategory enum for GraphQL
-registerEnumType(OfferCategory, {
-  name: 'OfferCategory',
-  description: 'Offer category: XEC trading or Goods & Services marketplace.'
-});
 
 @ObjectType()
 export class Offer {
@@ -51,7 +44,6 @@ export class Offer {
   tickerPriceGoodsServices?: Nullable<string>;
 
   @Field(() => OfferCategory, { nullable: true })
-  @IsOptional()
   offerCategory?: Nullable<OfferCategory>;
 
   @Field(() => Float)
@@ -120,6 +112,17 @@ export class Offer {
     Object.assign(this, partial);
   }
 }
+
+export enum OfferCategory {
+  XEC_TRADING = 'XEC_TRADING',
+  GOODS_SERVICES = 'GOODS_SERVICES'
+}
+
+registerEnumType(OfferCategory, {
+  name: 'OfferCategory',
+  description:
+    'Whether the offer trades XEC or sells goods and services. A goods offer can be paid in XEC or another method; XEC is also collateral when the buyer pays another way.'
+});
 
 export enum OfferType {
   BUY = 'BUY',

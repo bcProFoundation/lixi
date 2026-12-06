@@ -2,9 +2,8 @@ import { Field, Float, InputType } from '@nestjs/graphql';
 import { IsNotEmpty, IsOptional } from 'class-validator';
 
 import { COIN } from '../../../../constants/coins/coin';
-import { OfferCategory } from '../../../../constants/escrow/escrow';
 import { Nullable } from '../../../nullable';
-import { OfferType } from '../../offer.model';
+import { OfferCategory, OfferType } from '../../offer.model';
 
 @InputType()
 export class CreateOfferInput {
@@ -35,7 +34,6 @@ export class CreateOfferInput {
   tickerPriceGoodsServices?: Nullable<string>;
 
   @Field(() => OfferCategory, { nullable: true })
-  @IsOptional()
   offerCategory?: Nullable<OfferCategory>;
 
   @Field(() => Float)
