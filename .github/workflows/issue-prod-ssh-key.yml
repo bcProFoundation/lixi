@@ -1,0 +1,99 @@
+# Generate a new production deploy key, install its public half on the prod VM,
+# and upload the private key as a short-lived artifact.
+#
+# The runner must already be able to log in with the production environment
+# secrets: PROD_SSH_HOST, PROD_SSH_USER, and PROD_SSH_KEY or PROD_SSH_PASS.
+# PROD_SSH_KEY may be the private key text or a path to a key file.
+#
+# Download the artifact "prod-ssh-private-key", then store prod-deploy as the
+# Cursor environment secret. The private key is not printed in the log.
+name: Issue production SSH key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  issue:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Prepare the current production login
+        env:
+          PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          PROD_SSH_PASS: ${{ secrets.PROD_SSH_PASS }}
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PROD_SSH_USER:-}" ] || [ -z "${PROD_SSH_HOST:-}" ]; then
+            echo "PROD_SSH_USER and PROD_SSH_HOST must be set on the production environment."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ssh" "$RUNNER_TEMP/artifact"
+          chmod 700 "$RUNNER_TEMP/ssh" "$RUNNER_TEMP/artifact"
+
+          if [ -n "${PROD_SSH_KEY:-}" ]; then
+            if [ -f "$PROD_SSH_KEY" ]; then
+              cp "$PROD_SSH_KEY" "$RUNNER_TEMP/ssh/current"
+            else
+              printf '%s\n' "$PROD_SSH_KEY" | sed 's/\\n/\n/g' > "$RUNNER_TEMP/ssh/current"
+            fi
+            chmod 600 "$RUNNER_TEMP/ssh/current"
+            echo "SSH_MODE=key" >> "$GITHUB_ENV"
+          elif [ -n "${PROD_SSH_PASS:-}" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq sshpass
+            echo "SSH_MODE=pass" >> "$GITHUB_ENV"
+          else
+            echo "Set PROD_SSH_KEY or PROD_SSH_PASS on the production environment."
+            echo "The new key cannot be installed until this workflow can log in."
+            exit 1
+          fi
+
+      - name: Generate a key, install it, and verify the new login
+        env:
+          PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          PROD_SSH_PASS: ${{ secrets.PROD_SSH_PASS }}
+        run: |
+          set -euo pipefail
+          ssh-keygen -t ed25519 -f "$RUNNER_TEMP/artifact/prod-deploy" -C cloud-agent-deploy -N "" -q
+          chmod 600 "$RUNNER_TEMP/artifact/prod-deploy"
+          PUB="$(cat "$RUNNER_TEMP/artifact/prod-deploy.pub")"
+          echo "New public key:"
+          echo "$PUB"
+          ssh-keygen -lf "$RUNNER_TEMP/artifact/prod-deploy.pub"
+
+          SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=15 -o BatchMode=yes"
+          remote_install='set -euo pipefail
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          touch "$HOME/.ssh/authorized_keys"
+          chmod 600 "$HOME/.ssh/authorized_keys"
+          IFS= read -r pub
+          grep -qxF "$pub" "$HOME/.ssh/authorized_keys" || printf "%s\n" "$pub" >> "$HOME/.ssh/authorized_keys"'
+
+          if [ "$SSH_MODE" = "key" ]; then
+            printf '%s\n' "$PUB" | ssh $SSH_OPTS -i "$RUNNER_TEMP/ssh/current" \
+              "${PROD_SSH_USER}@${PROD_SSH_HOST}" "$remote_install"
+          else
+            printf '%s\n' "$PUB" | SSHPASS="$PROD_SSH_PASS" sshpass -e ssh \
+              -o StrictHostKeyChecking=no -o ConnectTimeout=15 \
+              -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+              "${PROD_SSH_USER}@${PROD_SSH_HOST}" "$remote_install"
+          fi
+
+          ssh $SSH_OPTS -i "$RUNNER_TEMP/artifact/prod-deploy" \
+            "${PROD_SSH_USER}@${PROD_SSH_HOST}" 'echo new-key-login-ok'
+          echo "New key login verified."
+
+      - name: Upload the private key
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-ssh-private-key
+          path: ${{ runner.temp }}/artifact/prod-deploy
+          if-no-files-found: error
+          retention-days: 1
