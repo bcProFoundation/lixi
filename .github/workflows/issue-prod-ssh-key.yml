@@ -1,12 +1,15 @@
 # Generate a new production deploy key, install its public half on the prod VM,
-# and upload the private key as a short-lived artifact.
+# and upload the private key encrypted. This repository is public, so the
+# artifact must not contain the raw private key.
 #
 # The runner must already be able to log in with the production environment
 # secrets: PROD_SSH_HOST, PROD_SSH_USER, and PROD_SSH_KEY or PROD_SSH_PASS.
 # PROD_SSH_KEY may be the private key text or a path to a key file.
+# Also set PROD_SSH_ARTIFACT_PASSPHRASE on that environment before running.
 #
-# Download the artifact "prod-ssh-private-key", then store prod-deploy as the
-# Cursor environment secret. The private key is not printed in the log.
+# Download the artifact "prod-ssh-private-key", then decrypt prod-deploy.enc
+# with the same passphrase. Store the decrypted prod-deploy file as the Cursor
+# environment secret. The private key and the passphrase are not printed.
 name: Issue production SSH key
 
 on:
@@ -26,10 +29,16 @@ jobs:
           PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           PROD_SSH_PASS: ${{ secrets.PROD_SSH_PASS }}
           PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          PROD_SSH_ARTIFACT_PASSPHRASE: ${{ secrets.PROD_SSH_ARTIFACT_PASSPHRASE }}
         run: |
           set -euo pipefail
           if [ -z "${PROD_SSH_USER:-}" ] || [ -z "${PROD_SSH_HOST:-}" ]; then
             echo "PROD_SSH_USER and PROD_SSH_HOST must be set on the production environment."
+            exit 1
+          fi
+          if [ -z "${PROD_SSH_ARTIFACT_PASSPHRASE:-}" ]; then
+            echo "PROD_SSH_ARTIFACT_PASSPHRASE must be set on the production environment."
+            echo "The private key is encrypted with this passphrase before upload."
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/ssh" "$RUNNER_TEMP/artifact"
@@ -58,6 +67,7 @@ jobs:
           PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
           PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           PROD_SSH_PASS: ${{ secrets.PROD_SSH_PASS }}
+          PROD_SSH_ARTIFACT_PASSPHRASE: ${{ secrets.PROD_SSH_ARTIFACT_PASSPHRASE }}
         run: |
           set -euo pipefail
           ssh-keygen -t ed25519 -f "$RUNNER_TEMP/artifact/prod-deploy" -C cloud-agent-deploy -N "" -q
@@ -90,10 +100,18 @@ jobs:
             "${PROD_SSH_USER}@${PROD_SSH_HOST}" 'echo new-key-login-ok'
           echo "New key login verified."
 
-      - name: Upload the private key
+          openssl enc -aes-256-cbc -pbkdf2 -salt \
+            -in "$RUNNER_TEMP/artifact/prod-deploy" \
+            -out "$RUNNER_TEMP/artifact/prod-deploy.enc" \
+            -pass env:PROD_SSH_ARTIFACT_PASSPHRASE
+          rm -f "$RUNNER_TEMP/artifact/prod-deploy" "$RUNNER_TEMP/artifact/prod-deploy.pub"
+          echo "Encrypted private key ready for download."
+          echo "Decrypt with: openssl enc -d -aes-256-cbc -pbkdf2 -in prod-deploy.enc -out prod-deploy -pass env:PROD_SSH_ARTIFACT_PASSPHRASE"
+
+      - name: Upload the encrypted private key
         uses: actions/upload-artifact@v4
         with:
           name: prod-ssh-private-key
-          path: ${{ runner.temp }}/artifact/prod-deploy
+          path: ${{ runner.temp }}/artifact/prod-deploy.enc
           if-no-files-found: error
           retention-days: 1
