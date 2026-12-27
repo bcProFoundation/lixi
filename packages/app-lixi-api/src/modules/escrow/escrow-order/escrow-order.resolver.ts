@@ -62,7 +62,7 @@ import {
   missingTelegramChatMessage,
   toHexOrNull
 } from 'src/utils/escrow/escrow-order';
-import { assertEscrowOrderQuote } from 'src/utils/escrow/escrow-order-amount';
+import { assertEscrowOrderQuote, offerNeedsFiatRates } from 'src/utils/escrow/escrow-order-amount';
 import { FiatCurrencyRateResolver } from '../fiat-currency-rate/fiat-currency-rate.resolver';
 
 @SkipThrottle()
@@ -560,10 +560,12 @@ export class EscrowOrderResolver {
       }
 
       let fiatRates = null;
-      try {
-        fiatRates = await this.fiatCurrencyRateResolver.getAllFiatRate();
-      } catch (error) {
-        this.logger.error(error);
+      if (offerNeedsFiatRates(offer)) {
+        try {
+          fiatRates = await this.fiatCurrencyRateResolver.getAllFiatRate();
+        } catch (error) {
+          this.logger.error(error);
+        }
       }
       const price = assertEscrowOrderQuote({
         offer,
@@ -1178,7 +1180,6 @@ export class EscrowOrderResolver {
       sellerDonateAmount,
       buyerDonateAmount,
       amount,
-      price,
       returnFeeTxid,
       returnBuyerDepositFeeTxid,
       feeOutIdx,
@@ -1212,14 +1213,16 @@ export class EscrowOrderResolver {
 
       let checkedAmount = result.amount;
       let checkedPrice = result.price;
-      if (amount || price) {
+      if (typeof amount === 'number' && amount !== result.amount) {
         let fiatRates = null;
-        try {
-          fiatRates = await this.fiatCurrencyRateResolver.getAllFiatRate();
-        } catch (error) {
-          this.logger.error(error);
+        if (offerNeedsFiatRates(result.offer)) {
+          try {
+            fiatRates = await this.fiatCurrencyRateResolver.getAllFiatRate();
+          } catch (error) {
+            this.logger.error(error);
+          }
         }
-        checkedAmount = amount ?? result.amount;
+        checkedAmount = amount;
         checkedPrice = assertEscrowOrderQuote({
           offer: result.offer,
           amount: checkedAmount,

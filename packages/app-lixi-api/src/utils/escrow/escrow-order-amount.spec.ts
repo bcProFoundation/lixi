@@ -1,4 +1,4 @@
-import { assertEscrowOrderQuote } from './escrow-order-amount';
+import { assertEscrowOrderQuote, offerNeedsFiatRates } from './escrow-order-amount';
 
 const gbpRates = [
   {
@@ -100,5 +100,33 @@ describe('assertEscrowOrderQuote', () => {
       rates: gbpRates
     });
     expect(price).toContain('XEC / unit');
+  });
+
+  it('rejects a buy amount far above the margined quote', () => {
+    expect(() =>
+      assertEscrowOrderQuote({
+        offer: {
+          type: 'BUY',
+          marginPercentage: 1,
+          localCurrency: 'XEC',
+          orderLimitMin: 10,
+          orderLimitMax: 1000
+        },
+        amount: 100,
+        amountCoinOrCurrency: 10,
+        rates: []
+      })
+    ).toThrow('Order amount does not match the offer price');
+  });
+
+  it('does not need fiat rates for a pure XEC offer', () => {
+    expect(
+      offerNeedsFiatRates({
+        type: 'SELL',
+        localCurrency: 'XEC',
+        coinPayment: 'XEC'
+      })
+    ).toBe(false);
+    expect(offerNeedsFiatRates(sellOffer)).toBe(true);
   });
 });

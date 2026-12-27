@@ -211,8 +211,8 @@ export class DisputeResolver {
       if (arbitratorAccount.telegramId) {
         const formatReplied = format(
           BOT.MESSAGE.NOTIFY_ARBI_MOD_DISPUTE,
-          buyerTelegramUsername,
           sellerTelegramUsername,
+          buyerTelegramUsername,
           escrowOrder.amount,
           escrowOrder.escrowAddress,
           `${coinInfo[COIN.XEC].blockExplorerUrl}/address/${escrowOrder.escrowAddress}`,
@@ -240,8 +240,8 @@ export class DisputeResolver {
       if (moderatorAccount.telegramId) {
         const formatReplied = format(
           BOT.MESSAGE.NOTIFY_ARBI_MOD_DISPUTE,
-          buyerTelegramUsername,
           sellerTelegramUsername,
+          buyerTelegramUsername,
           escrowOrder.amount,
           escrowOrder.escrowAddress,
           `${coinInfo[COIN.XEC].blockExplorerUrl}/address/${escrowOrder.escrowAddress}`,

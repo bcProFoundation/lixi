@@ -15,7 +15,8 @@ describe('escapeTelegramMarkdown', () => {
 
   it('escapes Telegram Markdown characters', () => {
     expect(escapeTelegramMarkdown('@user_name')).toBe('@user\\_name');
-    expect(escapeTelegramMarkdown('a.b-c')).toBe('a\\.b\\-c');
+    expect(escapeTelegramMarkdown('a.b-c')).toBe('a.b-c');
+    expect(escapeTelegramMarkdown('user`name')).toBe('user\\`name');
   });
 
   it('leaves a plain username unchanged', () => {
@@ -30,7 +31,7 @@ describe('escrowAccountLabel', () => {
         telegramUsername: null,
         anonymousUsernameLocalecash: 'LocalUser-100001'
       })
-    ).toBe('LocalUser\\-100001');
+    ).toBe('LocalUser-100001');
   });
 
   it('prefers the Telegram username', () => {
@@ -45,7 +46,8 @@ describe('escrowAccountLabel', () => {
 
 describe('escapeTelegramMarkdownText', () => {
   it('escapes a markdown link in an order message', () => {
-    expect(escapeTelegramMarkdownText('[docs](https://example.test)')).toBe('\\[docs\\]\\(https://example\\.test\\)');
+    expect(escapeTelegramMarkdownText('[docs](https://example.test)')).toBe('\\[docs\\](https://example.test)');
+    expect(escapeTelegramMarkdownText('pay `now`')).toBe('pay \\`now\\`');
   });
 });
 

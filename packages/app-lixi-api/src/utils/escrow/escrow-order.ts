@@ -1,7 +1,5 @@
-/** Telegram legacy Markdown characters that must be escaped in usernames. */
-const TELEGRAM_MARKDOWN_SPECIAL = /([|{}\[\]*_~#+>!=\-.])/g;
-/** Message text also needs parentheses escaped so a markdown link cannot render. */
-const TELEGRAM_MARKDOWN_TEXT_SPECIAL = /([|{}\[\]()*_~#+>!=\-.])/g;
+/** Legacy Telegram Markdown only treats these characters as markup outside an entity. */
+const TELEGRAM_MARKDOWN_SPECIAL = /([_*`\[\]])/g;
 
 export const MISSING_TELEGRAM_USERNAME_LABEL = 'no Telegram username';
 
@@ -18,7 +16,7 @@ export function escapeTelegramMarkdown(username: string | null | undefined): str
 /** Escape offer or order text before it is inserted into a Telegram Markdown message. */
 export function escapeTelegramMarkdownText(value: string | null | undefined): string {
   if (!value) return '';
-  return value.replace(TELEGRAM_MARKDOWN_TEXT_SPECIAL, '\\$1');
+  return value.replace(TELEGRAM_MARKDOWN_SPECIAL, '\\$1');
 }
 
 /** Prefer the Telegram username, then the LocalEcash anonymous name. */

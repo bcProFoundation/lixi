@@ -1,6 +1,7 @@
 const GOODS_SERVICES_PAYMENT_METHOD_ID = 5;
 const RATE_TOLERANCE = 0.05;
-const MAX_SELL_FEE_XEC = 100;
+/** Upper bound for the funding and withdraw fees the client subtracts from a sell amount. */
+const MAX_SELL_FEE_XEC = 40;
 const MIN_ORDER_XEC = 5.46;
 
 export type FiatRateRow = {
@@ -78,6 +79,18 @@ function isGoodsOffer(offer: EscrowOfferQuote): boolean {
   if (offer.offerCategory === 'GOODS_SERVICES') return true;
   if (offer.offerCategory === 'XEC_TRADING') return false;
   return Boolean(offer.paymentMethods?.some(method => method.paymentMethodId === GOODS_SERVICES_PAYMENT_METHOD_ID));
+}
+
+/** Pure XEC trading and XEC-priced goods do not need an exchange rate. */
+export function offerNeedsFiatRates(offer: EscrowOfferQuote): boolean {
+  if (isGoodsOffer(offer)) {
+    const ticker = upper(offer.tickerPriceGoodsServices) || 'XEC';
+    return ticker !== 'XEC';
+  }
+  const coinPayment = upper(offer.coinPayment) || 'XEC';
+  const localCurrency = upper(offer.localCurrency);
+  if (coinPayment === 'XEC' && (!localCurrency || localCurrency === 'XEC')) return false;
+  return true;
 }
 
 function withinLimits(offer: EscrowOfferQuote, enteredAmount: number): void {
@@ -177,11 +190,9 @@ export function assertEscrowOrderQuote(input: {
 
   if (!(expected > 0)) throw new Error('Order amount does not match the offer price');
 
-  const max = expected * (1 + RATE_TOLERANCE) + (isBuy && !quote.goods ? MAX_SELL_FEE_XEC : 0);
-  const min = Math.max(
-    MIN_ORDER_XEC,
-    expected * (1 - RATE_TOLERANCE) - (!quote.goods && !isBuy ? MAX_SELL_FEE_XEC : 0)
-  );
+  const sellFeeAllowance = !quote.goods && !isBuy ? MAX_SELL_FEE_XEC : 0;
+  const max = expected * (1 + RATE_TOLERANCE);
+  const min = Math.max(MIN_ORDER_XEC, expected * (1 - RATE_TOLERANCE) - sellFeeAllowance);
 
   if (amount < min || amount > max) {
     throw new Error('Order amount does not match the offer price');
