@@ -59,7 +59,7 @@ import { KyselyExecutorService } from 'src/modules/prisma/kysely-executor.servic
 import { SelectQueryBuilder, sql } from 'kysely';
 import { Database } from '@bcpros/lixi-prisma';
 import { processTextOrderLimit } from 'src/utils/escrow/offer';
-import { generateInlineKeyboard } from 'src/utils/escrow/escrow-order';
+import { escapeTelegramMarkdownText, generateInlineKeyboard } from 'src/utils/escrow/escrow-order';
 
 @SkipThrottle()
 @Resolver(() => Offer)
@@ -764,7 +764,7 @@ export class OfferResolver {
               strTypeListOffer,
               result.id,
               link,
-              offer?.message,
+              escapeTelegramMarkdownText(offer?.message),
               offer?.marginPercentage,
               orderLimitText,
               offer?.paymentMethods[0].paymentMethod.name,
@@ -775,7 +775,7 @@ export class OfferResolver {
               strTypeListOffer,
               result.id,
               link,
-              offer?.message,
+              escapeTelegramMarkdownText(offer?.message),
               offer?.marginPercentage,
               orderLimitText,
               offer?.paymentMethods[0].paymentMethod.name
@@ -788,7 +788,7 @@ export class OfferResolver {
           strTypeListOffer,
           result.id,
           link,
-          offer?.message,
+          escapeTelegramMarkdownText(offer?.message),
           orderLimitText,
           offer?.paymentMethods[0].paymentMethod.name
         );
