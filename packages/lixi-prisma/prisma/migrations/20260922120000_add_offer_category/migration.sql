@@ -1,6 +1,6 @@
 -- Goods & Services is an offer category. The payment method is how the buyer pays.
 -- XEC locked in escrow is collateral, not the payment rail.
-ALTER TABLE "offer" ADD COLUMN "offer_category" TEXT;
+ALTER TABLE "offer" ADD COLUMN IF NOT EXISTS "offer_category" TEXT;
 
 -- Listings that used payment method 5 were goods offers.
 UPDATE "offer" AS o
