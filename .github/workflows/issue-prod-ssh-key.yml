@@ -1,0 +1,169 @@
+# Generate a new production deploy key, install its public half on the prod VM,
+# and upload the private key encrypted. This repository is public, so the
+# artifact must not contain the raw private key.
+#
+# The runner must already be able to log in with the production environment
+# secrets: PROD_SSH_HOST, PROD_SSH_USER, PROD_SSH_KNOWN_HOSTS, and
+# PROD_SSH_KEY or PROD_SSH_PASS. PROD_SSH_KEY may be the private key text or a
+# path to a key file. PROD_SSH_KNOWN_HOSTS is the verified ssh-keyscan output
+# for the production host. Also set PROD_SSH_ARTIFACT_PASSPHRASE.
+#
+# Download the artifact "prod-ssh-private-key", then decrypt prod-deploy.enc
+# with the same passphrase. Store the decrypted prod-deploy file as the Cursor
+# environment secret. The private key and the passphrase are not printed.
+# If the run fails after the public key is installed, the workflow removes that
+# key again.
+name: Issue production SSH key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  issue:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Prepare the current production login
+        env:
+          PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          PROD_SSH_PASS: ${{ secrets.PROD_SSH_PASS }}
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          PROD_SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
+          PROD_SSH_ARTIFACT_PASSPHRASE: ${{ secrets.PROD_SSH_ARTIFACT_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PROD_SSH_USER:-}" ] || [ -z "${PROD_SSH_HOST:-}" ]; then
+            echo "PROD_SSH_USER and PROD_SSH_HOST must be set on the production environment."
+            exit 1
+          fi
+          if [ -z "${PROD_SSH_KNOWN_HOSTS:-}" ]; then
+            echo "PROD_SSH_KNOWN_HOSTS must be set to the verified production host keys."
+            exit 1
+          fi
+          if [ -z "${PROD_SSH_ARTIFACT_PASSPHRASE:-}" ]; then
+            echo "PROD_SSH_ARTIFACT_PASSPHRASE must be set on the production environment."
+            echo "The private key is encrypted with this passphrase before upload."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ssh" "$RUNNER_TEMP/artifact"
+          chmod 700 "$RUNNER_TEMP/ssh" "$RUNNER_TEMP/artifact"
+          printf '%s\n' "$PROD_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/ssh/known_hosts"
+          if ! ssh-keygen -lf "$RUNNER_TEMP/ssh/known_hosts" >/dev/null; then
+            echo "PROD_SSH_KNOWN_HOSTS is not a valid known_hosts file."
+            exit 1
+          fi
+
+          if [ -n "${PROD_SSH_KEY:-}" ]; then
+            if [ -f "$PROD_SSH_KEY" ]; then
+              cp "$PROD_SSH_KEY" "$RUNNER_TEMP/ssh/current"
+            else
+              printf '%s\n' "$PROD_SSH_KEY" | sed 's/\\n/\n/g' > "$RUNNER_TEMP/ssh/current"
+            fi
+            chmod 600 "$RUNNER_TEMP/ssh/current"
+            echo "SSH_MODE=key" >> "$GITHUB_ENV"
+          elif [ -n "${PROD_SSH_PASS:-}" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq sshpass
+            echo "SSH_MODE=pass" >> "$GITHUB_ENV"
+          else
+            echo "Set PROD_SSH_KEY or PROD_SSH_PASS on the production environment."
+            echo "The new key cannot be installed until this workflow can log in."
+            exit 1
+          fi
+
+      - name: Generate a key, install it, and verify the new login
+        id: install
+        env:
+          PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          PROD_SSH_PASS: ${{ secrets.PROD_SSH_PASS }}
+          PROD_SSH_ARTIFACT_PASSPHRASE: ${{ secrets.PROD_SSH_ARTIFACT_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          ssh-keygen -t ed25519 -f "$RUNNER_TEMP/artifact/prod-deploy" -C cloud-agent-deploy -N "" -q
+          chmod 600 "$RUNNER_TEMP/artifact/prod-deploy"
+          PUB="$(cat "$RUNNER_TEMP/artifact/prod-deploy.pub")"
+          printf '%s\n' "$PUB" > "$RUNNER_TEMP/ssh/new.pub"
+          echo "New public key:"
+          echo "$PUB"
+          ssh-keygen -lf "$RUNNER_TEMP/artifact/prod-deploy.pub"
+
+          SSH_OPTS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/ssh/known_hosts -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o BatchMode=yes"
+          remote_install='set -euo pipefail
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          auth="$HOME/.ssh/authorized_keys"
+          touch "$auth"
+          chmod 600 "$auth"
+          IFS= read -r pub
+          if [ -s "$auth" ] && [ -n "$(tail -c 1 "$auth")" ]; then
+            printf "\n" >> "$auth"
+          fi
+          grep -qxF "$pub" "$auth" || printf "%s\n" "$pub" >> "$auth"'
+
+          if [ "$SSH_MODE" = "key" ]; then
+            printf '%s\n' "$PUB" | ssh $SSH_OPTS -i "$RUNNER_TEMP/ssh/current" \
+              "${PROD_SSH_USER}@${PROD_SSH_HOST}" "$remote_install"
+          else
+            printf '%s\n' "$PUB" | SSHPASS="$PROD_SSH_PASS" sshpass -e ssh \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+              -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
+              -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+              "${PROD_SSH_USER}@${PROD_SSH_HOST}" "$remote_install"
+          fi
+          echo "KEY_INSTALLED=1" >> "$GITHUB_ENV"
+
+          ssh $SSH_OPTS -i "$RUNNER_TEMP/artifact/prod-deploy" \
+            "${PROD_SSH_USER}@${PROD_SSH_HOST}" 'echo new-key-login-ok'
+          echo "New key login verified."
+
+          openssl enc -aes-256-cbc -pbkdf2 -salt \
+            -in "$RUNNER_TEMP/artifact/prod-deploy" \
+            -out "$RUNNER_TEMP/artifact/prod-deploy.enc" \
+            -pass env:PROD_SSH_ARTIFACT_PASSPHRASE
+          rm -f "$RUNNER_TEMP/artifact/prod-deploy" "$RUNNER_TEMP/artifact/prod-deploy.pub"
+          echo "Encrypted private key ready for download."
+          echo "Decrypt with: openssl enc -d -aes-256-cbc -pbkdf2 -in prod-deploy.enc -out prod-deploy -pass env:PROD_SSH_ARTIFACT_PASSPHRASE"
+
+      - name: Upload the encrypted private key
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-ssh-private-key
+          path: ${{ runner.temp }}/artifact/prod-deploy.enc
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Remove the new key if delivery failed
+        if: ${{ (failure() || cancelled()) && env.KEY_INSTALLED == '1' }}
+        env:
+          PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          PROD_SSH_PASS: ${{ secrets.PROD_SSH_PASS }}
+        run: |
+          set -euo pipefail
+          PUB="$(cat "$RUNNER_TEMP/ssh/new.pub")"
+          remote_remove='set -euo pipefail
+          auth="$HOME/.ssh/authorized_keys"
+          IFS= read -r pub
+          tmp="$(mktemp)"
+          grep -vxF "$pub" "$auth" > "$tmp" || true
+          mv "$tmp" "$auth"
+          chmod 600 "$auth"'
+          SSH_OPTS="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/ssh/known_hosts -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o BatchMode=yes"
+          if [ "$SSH_MODE" = "key" ]; then
+            printf '%s\n' "$PUB" | ssh $SSH_OPTS -i "$RUNNER_TEMP/ssh/current" \
+              "${PROD_SSH_USER}@${PROD_SSH_HOST}" "$remote_remove"
+          else
+            printf '%s\n' "$PUB" | SSHPASS="$PROD_SSH_PASS" sshpass -e ssh \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+              -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
+              -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+              "${PROD_SSH_USER}@${PROD_SSH_HOST}" "$remote_remove"
+          fi
+          echo "Removed the undelivered public key from production."
