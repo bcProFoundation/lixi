@@ -32,6 +32,7 @@ import { format } from 'node:util';
 import { ConfigService } from '@nestjs/config';
 import { COIN_OTHERS } from '../escrow/escrow.contants';
 import { processTextOrderLimit } from 'src/utils/escrow/offer';
+import { escapeTelegramMarkdownText } from 'src/utils/escrow/escrow-order';
 
 @SkipThrottle()
 @Resolver(() => BoostFee)
@@ -212,7 +213,7 @@ export class BoostFeeResolver {
           strLocation && strLocation !== ''
             ? format(
                 BOT.MESSAGE.BOOST_NOTIFY,
-                `${offerBoosted?.offer?.message}`,
+                escapeTelegramMarkdownText(offerBoosted?.offer?.message),
                 orderLimitText,
                 paymentMethodString,
                 strLocation,
@@ -220,7 +221,7 @@ export class BoostFeeResolver {
               )
             : format(
                 BOT.MESSAGE.BOOST_NOTIFY_WITHOUT_LOCATION,
-                `${offerBoosted?.offer?.message}`,
+                escapeTelegramMarkdownText(offerBoosted?.offer?.message),
                 orderLimitText,
                 paymentMethodString,
                 link

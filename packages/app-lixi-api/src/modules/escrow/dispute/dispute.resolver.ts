@@ -33,7 +33,7 @@ import { format } from 'node:util';
 import { BOT } from 'src/utils/bot.constants';
 import { NotificationGateway } from 'src/common/modules/notifications/notification.gateway';
 import { ConfigService } from '@nestjs/config';
-import { escapeTelegramMarkdown, generateInlineKeyboard } from 'src/utils/escrow/escrow-order';
+import { escapeTelegramMarkdownText, escrowAccountLabel, generateInlineKeyboard } from 'src/utils/escrow/escrow-order';
 
 @SkipThrottle()
 @Resolver(() => Dispute)
@@ -130,8 +130,8 @@ export class DisputeResolver {
       }
 
       const { sellerAccount, buyerAccount, arbitratorAccount, moderatorAccount } = escrowOrder;
-      const sellerTelegramUsername = escapeTelegramMarkdown(sellerAccount.telegramUsername);
-      const buyerTelegramUsername = escapeTelegramMarkdown(buyerAccount.telegramUsername);
+      const sellerTelegramUsername = escrowAccountLabel(sellerAccount);
+      const buyerTelegramUsername = escrowAccountLabel(buyerAccount);
 
       if (escrowOrder.dispute) {
         throw new Error('Escrow order already has a dispute');
@@ -171,7 +171,7 @@ export class DisputeResolver {
       const orderDetailLink = `${this.configService.get('LOCAL_ECASH_URL')}/order-detail?id=${escrowOrderId}`;
 
       if (createdBy === buyerAccount.publicKey && sellerAccount.telegramId) {
-        const formatReplied = format(BOT.MESSAGE.BUYER_RAISED_DISPUTE, reason);
+        const formatReplied = format(BOT.MESSAGE.BUYER_RAISED_DISPUTE, escapeTelegramMarkdownText(reason));
         await this.bot.telegram
           .sendMessage(sellerAccount.telegramId, formatReplied, {
             parse_mode: 'Markdown',
@@ -189,7 +189,7 @@ export class DisputeResolver {
       }
 
       if (createdBy === sellerAccount.publicKey && buyerAccount.telegramId) {
-        const formatReplied = format(BOT.MESSAGE.SELLER_RAISED_DISPUTE, reason);
+        const formatReplied = format(BOT.MESSAGE.SELLER_RAISED_DISPUTE, escapeTelegramMarkdownText(reason));
         await this.bot.telegram
           .sendMessage(buyerAccount.telegramId, formatReplied, {
             parse_mode: 'Markdown',
@@ -211,12 +211,12 @@ export class DisputeResolver {
       if (arbitratorAccount.telegramId) {
         const formatReplied = format(
           BOT.MESSAGE.NOTIFY_ARBI_MOD_DISPUTE,
-          buyerTelegramUsername,
           sellerTelegramUsername,
+          buyerTelegramUsername,
           escrowOrder.amount,
           escrowOrder.escrowAddress,
           `${coinInfo[COIN.XEC].blockExplorerUrl}/address/${escrowOrder.escrowAddress}`,
-          dispute.reason
+          escapeTelegramMarkdownText(dispute.reason)
         );
         await this.bot.telegram
           .sendMessage(arbitratorAccount.telegramId, formatReplied, {
@@ -240,12 +240,12 @@ export class DisputeResolver {
       if (moderatorAccount.telegramId) {
         const formatReplied = format(
           BOT.MESSAGE.NOTIFY_ARBI_MOD_DISPUTE,
-          buyerTelegramUsername,
           sellerTelegramUsername,
+          buyerTelegramUsername,
           escrowOrder.amount,
           escrowOrder.escrowAddress,
           `${coinInfo[COIN.XEC].blockExplorerUrl}/address/${escrowOrder.escrowAddress}`,
-          dispute.reason
+          escapeTelegramMarkdownText(dispute.reason)
         );
         await this.bot.telegram
           .sendMessage(moderatorAccount.telegramId, formatReplied, {

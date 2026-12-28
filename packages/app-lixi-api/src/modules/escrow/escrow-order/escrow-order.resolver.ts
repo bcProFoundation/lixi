@@ -56,11 +56,14 @@ import { findManyCursorConnection } from '@devoxa/prisma-relay-cursor-connection
 import { ConfigService } from '@nestjs/config';
 import { KEY_BANK_INFO } from 'src/utils/escrow/cache-key.constants';
 import {
-  escapeTelegramMarkdown,
+  escapeTelegramMarkdownText,
+  escrowAccountLabel,
   generateInlineKeyboard,
   missingTelegramChatMessage,
   toHexOrNull
 } from 'src/utils/escrow/escrow-order';
+import { assertEscrowOrderQuote, offerNeedsFiatRates } from 'src/utils/escrow/escrow-order-amount';
+import { FiatCurrencyRateResolver } from '../fiat-currency-rate/fiat-currency-rate.resolver';
 
 @SkipThrottle()
 @Resolver(() => EscrowOrder)
@@ -79,7 +82,8 @@ export class EscrowOrderResolver {
     private readonly timelineItemService: TimelineItemService,
     private notificationGateway: NotificationGateway,
     @InjectBot(process.env.TELEGRAM_LOCAL_ECASH_BOT_NAME) private bot: Telegraf<Context>,
-    @InjectRedis() private readonly redis: Redis
+    @InjectRedis() private readonly redis: Redis,
+    private readonly fiatCurrencyRateResolver: FiatCurrencyRateResolver
   ) {}
 
   @Query(() => Account)
@@ -238,8 +242,8 @@ export class EscrowOrderResolver {
       }
 
       const { sellerAccount, buyerAccount } = result;
-      const sellerTelegramUsername = escapeTelegramMarkdown(sellerAccount.telegramUsername);
-      const buyerTelegramUsername = escapeTelegramMarkdown(buyerAccount.telegramUsername);
+      const sellerTelegramUsername = escrowAccountLabel(sellerAccount);
+      const buyerTelegramUsername = escrowAccountLabel(buyerAccount);
 
       const link = `${this.config.get('LOCAL_ECASH_URL')}/order-detail?id=${result.id}`;
 
@@ -326,8 +330,8 @@ export class EscrowOrderResolver {
       }
 
       const { moderatorAccount, arbitratorAccount, sellerAccount, buyerAccount } = result;
-      const arbTelegramUsername = escapeTelegramMarkdown(arbitratorAccount.telegramUsername);
-      const modTelegramUsername = escapeTelegramMarkdown(moderatorAccount.telegramUsername);
+      const arbTelegramUsername = escrowAccountLabel(arbitratorAccount);
+      const modTelegramUsername = escrowAccountLabel(moderatorAccount);
 
       const chatTarget =
         requestChatPublicKey === sellerAccount.publicKey
@@ -524,7 +528,6 @@ export class EscrowOrderResolver {
         moderatorId,
         arbitratorId,
         amount,
-        price,
         message,
         escrowScript,
         escrowAddress,
@@ -542,12 +545,34 @@ export class EscrowOrderResolver {
       const offer = await this.prisma.offer.findUnique({
         where: {
           postId: postId
+        },
+        include: {
+          paymentMethods: true
         }
       });
 
-      if (offer && offer.status === OfferStatus.ARCHIVE) {
+      if (!offer) {
+        throw new Error('Offer not found');
+      }
+
+      if (offer.status === OfferStatus.ARCHIVE) {
         throw new Error('Offer is no longer available');
       }
+
+      let fiatRates = null;
+      if (offerNeedsFiatRates(offer)) {
+        try {
+          fiatRates = await this.fiatCurrencyRateResolver.getAllFiatRate();
+        } catch (error) {
+          this.logger.error(error);
+        }
+      }
+      const price = assertEscrowOrderQuote({
+        offer,
+        amount,
+        amountCoinOrCurrency,
+        rates: fiatRates
+      });
 
       const offerAccount = await this.prisma.account.findUnique({
         where: {
@@ -738,8 +763,8 @@ export class EscrowOrderResolver {
         const formatReplied = format(
           replied,
           escrowOrder.amount.toLocaleString('en-US'),
-          escapeTelegramMarkdown(orderAccount.telegramUsername),
-          escrowOrder.offer.message,
+          escrowAccountLabel(orderAccount),
+          escapeTelegramMarkdownText(escrowOrder.offer.message),
           escrowOrder.amountCoinOrCurrency.toLocaleString('en-US'),
           getTickerText(
             escrowOrder?.offer?.localCurrency,
@@ -747,7 +772,7 @@ export class EscrowOrderResolver {
             escrowOrder?.offer?.coinOthers,
             escrowOrder?.offer?.priceCoinOthers
           ),
-          escrowOrder.message,
+          escapeTelegramMarkdownText(escrowOrder.message),
           buyerDepositTx
             ? (() => {
                 const fee1Percent = parseFloat((escrowOrder.amount / 100).toFixed(2));
@@ -1155,7 +1180,6 @@ export class EscrowOrderResolver {
       sellerDonateAmount,
       buyerDonateAmount,
       amount,
-      price,
       returnFeeTxid,
       returnBuyerDepositFeeTxid,
       feeOutIdx,
@@ -1170,7 +1194,11 @@ export class EscrowOrderResolver {
         },
         include: {
           dispute: true,
-          offer: true,
+          offer: {
+            include: {
+              paymentMethods: true
+            }
+          },
           buyerAccount: true,
           sellerAccount: true,
           arbitratorAccount: true,
@@ -1181,6 +1209,26 @@ export class EscrowOrderResolver {
 
       if (!result) {
         throw new Error('Escrow order not found');
+      }
+
+      let checkedAmount = result.amount;
+      let checkedPrice = result.price;
+      if (typeof amount === 'number' && amount !== result.amount) {
+        let fiatRates = null;
+        if (offerNeedsFiatRates(result.offer)) {
+          try {
+            fiatRates = await this.fiatCurrencyRateResolver.getAllFiatRate();
+          } catch (error) {
+            this.logger.error(error);
+          }
+        }
+        checkedAmount = amount;
+        checkedPrice = assertEscrowOrderQuote({
+          offer: result.offer,
+          amount: checkedAmount,
+          amountCoinOrCurrency: result.amountCoinOrCurrency,
+          rates: fiatRates
+        });
       }
 
       if (status === EscrowOrderStatus.ESCROW && account.id !== result.sellerAccountId) {
@@ -1226,8 +1274,8 @@ export class EscrowOrderResolver {
         updatedAt: new Date(),
         sellerDonateAmount: result.sellerDonateAmount ? result.sellerDonateAmount : sellerDonateAmount,
         buyerDonateAmount: result.buyerDonateAmount ? result.buyerDonateAmount : buyerDonateAmount,
-        amount: amount ? amount : result.amount,
-        price: price ? price : result.price,
+        amount: checkedAmount,
+        price: checkedPrice,
         returnFeeTxid: returnFeeTxid ?? null,
         returnBuyerDepositFeeTxid: returnBuyerDepositFeeTxid ?? null
       };
