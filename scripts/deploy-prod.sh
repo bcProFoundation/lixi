@@ -27,6 +27,7 @@
 #   LIXI_REF / ECASH_REF   git refs to deploy (default: origin/master after fetch)
 #   LIXI_DIR / ECASH_DIR   local checkouts (default: siblings of the lixi repo)
 #   IMAGE_TAG              image tag suffix (default: prod-<timestamp>-<sha>)
+#   NODE_VERSION           Node version build-arg for API image (default: 24)
 #
 # Examples:
 #   ./scripts/deploy-prod.sh api            # deploy lixi API only (with confirm)
@@ -200,13 +201,14 @@ $SSH "$SSH_TARGET" "chmod 600 ${REMOTE_BASE}/api-extras.env"
 # ---- Remote runner (everything below runs ON the prod VM) ----
 $SSH "$SSH_TARGET" "REMOTE_BASE='${REMOTE_BASE}' API_IMAGE='${API_IMAGE}' WEB_IMAGE='${WEB_IMAGE}' \
   LIXI_SHA='${LIXI_SHA}' ECASH_SHA='${ECASH_SHA}' LIXI_VER='${LIXI_VER}' ECASH_VER='${ECASH_VER}' \
+  NODE_VERSION='${NODE_VERSION:-24}' \
   WANT_API='${want_api}' WANT_WEB='${want_web}' bash -s" <<'REMOTE_EOF'
 set -euo pipefail
 
 capture_env() { # <container> <outfile> - snapshot live env minus baked build keys
   local name="$1" out="$2"
   docker inspect "$name" --format '{{range .Config.Env}}{{println .}}{{end}}' \
-    | grep -v -E '^(APP_VERSION|COMMIT_HASH|GIT_COMMIT|NEXT_PUBLIC_APP_VERSION|NEXT_PUBLIC_COMMIT_HASH)=' \
+    | grep -v -E '^(APP_VERSION|COMMIT_HASH|GIT_COMMIT|NEXT_PUBLIC_APP_VERSION|NEXT_PUBLIC_COMMIT_HASH|NODE_VERSION|YARN_VERSION)=' \
     | grep -v '^$' > "$out"
   chmod 600 "$out"
   echo "captured $(wc -l < "$out") env vars from $name"
@@ -272,7 +274,7 @@ rollback() { # <name> - restore previous container after failed health check
 
 health_api() {
   local i body
-  for i in $(seq 1 36); do
+  for i in $(seq 1 84); do
     body="$(curl -sf -X POST http://localhost:4800/graphql -H 'Content-Type: application/json' \
       -d '{"query":"{ __typename }"}' 2>/dev/null || true)"
     if echo "$body" | grep -q '__typename'; then
@@ -310,6 +312,7 @@ if [ "$WANT_API" = "true" ]; then
   rm -rf "${REMOTE_BASE}/lixi" && mkdir -p "${REMOTE_BASE}/lixi"
   tar -xzf "${REMOTE_BASE}/lixi.tgz" -C "${REMOTE_BASE}/lixi"
   docker build -f "${REMOTE_BASE}/lixi/packages/app-lixi-api/Dockerfile.prod" \
+    --build-arg "NODE_VERSION=${NODE_VERSION:-24}" \
     --build-arg "APP_VERSION=${LIXI_VER}" --build-arg "GIT_COMMIT=${LIXI_SHA}" \
     -t "$API_IMAGE" "${REMOTE_BASE}/lixi"
 fi
