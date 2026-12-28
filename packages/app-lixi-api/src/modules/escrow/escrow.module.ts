@@ -26,11 +26,9 @@ import { FiatCurrencyRateResolver } from './fiat-currency-rate/fiat-currency-rat
 import { CoinMarketCapProvider } from './fiat-currency-rate/coinmarketcap.provider';
 import { OpenExchangeRatesProvider } from './fiat-currency-rate/open-exchange-rates.provider';
 import { FiatRateService } from './fiat-currency-rate/fiat-rate.service';
-import { ErrorNotificationBotModule } from '../telegram/error-notification/error-notification-bot.module';
 
 @Module({
   imports: [
-    ErrorNotificationBotModule.forRootAsync(),
     AuthModule,
     BullModule.registerQueueAsync({
       name: CONTENT_FANOUT_QUEUE,
